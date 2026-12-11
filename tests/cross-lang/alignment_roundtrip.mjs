@@ -1,7 +1,7 @@
 // Copyright 2026 Softwell S.r.l. - SPDX-License-Identifier: Apache-2.0
 // Contract bridge: preserve Python types and resolver descriptions through JS.
 import assert from 'node:assert/strict';
-import { Bag, BagResolver, OpaqueResolver, registerResolver } from '../../src/index.js';
+import { Bag, BagResolver, ServerSideResolver, registerResolver } from '../../src/index.js';
 import { registerClass } from '@genrojs/tytx';
 class SourceBag extends Bag { static tytxSuffix = 'AUDITSOURCE'; }
 registerClass(SourceBag);
@@ -26,8 +26,8 @@ if (scenario === 'tree') {
     assert.equal(bag.getItem('source.data.value'), 42);
     assert.equal(bag.getNode('source').nodeTag, 'div');
 } else if (scenario === 'resolvers') {
-    assert.equal(bag.getNode('n').resolver.constructor, signed ? OpaqueResolver : FixedResolver);
-    assert.equal(bag.getNode('n').attr.other.constructor, signed ? OpaqueResolver : FixedResolver);
+    assert.equal(bag.getNode('n').resolver.constructor, signed ? ServerSideResolver : FixedResolver);
+    assert.equal(bag.getNode('n').attr.other.constructor, signed ? ServerSideResolver : FixedResolver);
     if (!signed) {
         assert.equal(bag.getItem('n'), 42);
         assert.equal(bag.getItem('n?other'), 7);

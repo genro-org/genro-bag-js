@@ -3,7 +3,7 @@
 import { encode, ExtData } from '@msgpack/msgpack';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Bag, BagCbResolver, BagResolver, BagSerializationError, OpaqueResolver,
+import { Bag, BagCbResolver, BagResolver, BagSerializationError, ServerSideResolver,
     StorageResolver, registerResolver } from '../src/index.js';
 import { registerClass, registerType, toTytx, fromTytx } from '@genrojs/tytx';
 
@@ -138,16 +138,16 @@ for (const [format, roundTrip] of Object.entries(roundTrips)) {
         assert.equal(result.getItem('n?other'), 9);
         assert.equal(calls, 1);
     });
-    test(`opaque and signed descriptions survive ${format} byte for byte`, () => {
+    test(`server-side and signed descriptions survive ${format} byte for byte`, () => {
         const unknown = '::RSLV:{ "resolver_module": "server", "resolver_class": "OnlyServer", "args": [], "kwargs": {} }';
         const signed = '::RSLV:eyJwYXlsb2FkIjoidW5pY29kZSJ9..c2lnbmF0dXJl';
         const b = new Bag();
-        b.setItem('n', new OpaqueResolver(unknown), {r: new OpaqueResolver(signed)});
+        b.setItem('n', new ServerSideResolver(unknown), {r: new ServerSideResolver(signed)});
         const result = roundTrip(b);
-        assert.ok(result.getNode('n').resolver instanceof OpaqueResolver);
+        assert.ok(result.getNode('n').resolver instanceof ServerSideResolver);
         assert.equal(result.getNode('n').resolver.payload, unknown);
         assert.equal(result.getNode('n').attr.r.payload, signed);
-        assert.throws(() => result.getItem('n'), /opaque/);
+        assert.throws(() => result.getItem('n'), /No transport/);
     });
     test(`unregistered callbacks fail explicitly in ${format}`, () => {
         const b = new Bag(); b.setItem('n', new BagCbResolver(() => 1));

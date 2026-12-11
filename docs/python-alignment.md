@@ -81,12 +81,32 @@ Adapters must construct inert resolvers. `encode` returns JSON-compatible
 `args` and `kwargs`; callbacks and non-JSON parameter objects cannot travel.
 Unregistered JS resolver instances fail explicitly when serialized.
 
-Unknown descriptions become `OpaqueResolver` instances. Their read-only
+Unknown descriptions become `ServerSideResolver` instances. Their read-only
 `payload` preserves the exact received marker, including whitespace and
-signatures. Attempting to resolve them locally throws. Signed tokens remain
-opaque even if their class has a JS counterpart: the browser has no signing
-key and does not authenticate them. They travel unchanged back to the server,
-which verifies signature and expiry. Remote execution is outside this API.
+signatures. Signed tokens become `ServerSideResolver` instances even if their
+class has a JS counterpart: the browser has no signing key and does not
+authenticate them. They travel unchanged back to the server, which verifies
+signature and expiry.
+
+A `ServerSideResolver` runs on the server. Its `load()` sends the exact payload
+and the read-time kwargs to the function given to
+`ServerSideResolver.setTransport(fn)`; `fn(payload, kwargs)` returns the value
+or a Promise. The application sets it, for example to an RPC of the page.
+Without a transport, `load()` throws `BagSerializationError`. The cache policy
+(`cache_time`, `read_only`) is read from the description, as legacy GenroPy
+reads `cacheTime`; it changes only the client cache.
+
+## Signed resolver tokens
+
+As in genro-bag, a key signs the resolver description: `encodeResolver(resolver,
+key, expiresIn)` compresses the JSON with zlib and signs it with
+`@genrojs/toolbox` `sign()`. `decodeResolver(value, key)` verifies, decompresses
+and rebuilds a registered class; an unregistered class raises
+`BagSerializationError`. `bag.toTytx('json', false, key)` and
+`Bag.fromTytx(text, {signKey: key})` sign and verify every resolver of the Bag.
+`signResolvers(key, fn, expiresIn)` signs every Bag written through the TYTX
+registry while `fn` runs, for example a Bag in the value of an RPC answer. It
+maps to the Python `with sign_resolvers(key):` block; `fn` must be synchronous.
 
 The existing XML API emits fragments; wrap them in `<GenRoBag>...</GenRoBag>`
 for a round-trip with Python (which recognizes that wrapper). JS `fromXml`

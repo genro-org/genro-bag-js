@@ -1,19 +1,31 @@
 // Copyright 2026 Softwell S.r.l. - SPDX-License-Identifier: Apache-2.0
 
+import { sign, verifyBytes } from '@genrojs/toolbox';
+import { unzlibSync, zlibSync } from 'fflate';
 import { BagResolver } from './resolver.js';
 
 /**
  * Python-compatible resolver descriptions for TYTX, JSON and XML.
  * Registration is explicit: adapters translate parameters between runtimes.
  * Decoders must construct inert BagResolvers, never perform resolution or I/O.
- * Unknown descriptions and signed tokens remain opaque and travel unchanged.
- * A browser does not authenticate signed tokens; verification belongs to the
- * server. Signed tokens are never used to instantiate a client-side resolver.
+ * Unknown descriptions and signed tokens become ServerSideResolver instances
+ * and travel unchanged. A browser does not authenticate signed tokens;
+ * verification belongs to the server. Without a key, a signed token is never
+ * used to instantiate a client-side resolver.
+ *
+ * Translation of genro_bag/_resolver_wire.py. With a key, the description is
+ * compressed with zlib and signed with @genrojs/toolbox sign(); decoding with
+ * a key verifies and decompresses it.
  */
-const MARKER = '::RSLV:';
+export const RESOLVER_MARKER = '::RSLV:';
+const SIGNED_TOKEN = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*\.[A-Za-z0-9_-]+$/;
 const registrations = new Map();
 const classes = new Map();
-const opaquePayloads = new WeakMap();
+const serverPayloads = new WeakMap();
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+// Maps to the Python ContextVar _encode_sign_key: set only during signResolvers().
+let encodeSignKey = null;
 
 export class BagSerializationError extends Error {
     constructor(message) {
@@ -22,20 +34,105 @@ export class BagSerializationError extends Error {
     }
 }
 
-/** A server resolver description that can travel, but cannot execute locally. */
-export class OpaqueResolver extends BagResolver {
+/** Read the description of a payload for its cache policy only; never trusted. */
+function cachePolicy(payload) {
+    const body = payload.slice(RESOLVER_MARKER.length);
+    let kwargs = {};
+    try {
+        const json = SIGNED_TOKEN.test(body)
+            ? decoder.decode(unzlibSync(b64Decode(body.slice(0, body.indexOf('.')))))
+            : body;
+        kwargs = JSON.parse(json).kwargs ?? {};
+    } catch {
+        // An unreadable description keeps the default policy: no cache.
+    }
+    const cacheTime = typeof kwargs.cache_time === 'number' ? kwargs.cache_time : 0;
+    const readOnly = typeof kwargs.read_only === 'boolean' ? kwargs.read_only : cacheTime === 0;
+    return { cacheTime, readOnly };
+}
+
+function b64Decode(text) {
+    const binary = atob(text.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat(-text.length & 3));
+    return Uint8Array.from(binary, char => char.charCodeAt(0));
+}
+
+/**
+ * A server resolver: its description travels unchanged and runs on the server.
+ * load() sends the exact payload through the transport set with setTransport();
+ * the server rebuilds and runs the resolver and answers its value. The cache
+ * policy (cache_time, read_only) is read from the description, as legacy
+ * GenroPy reads cacheTime; it affects only the client cache.
+ */
+export class ServerSideResolver extends BagResolver {
+    static #transport = null;
+
+    /**
+     * Set the function that runs a server resolver: transport(payload, kwargs)
+     * returns the value or a Promise of it. Gramlot sets it to the page RPC.
+     */
+    static setTransport(transport) {
+        if (transport !== null && typeof transport !== 'function') {
+            throw new TypeError('ServerSideResolver.setTransport requires a function or null');
+        }
+        ServerSideResolver.#transport = transport;
+    }
+
     constructor(payload) {
-        super({ asBag: false });
-        opaquePayloads.set(this, payload);
+        super({ asBag: false, ...cachePolicy(payload) });
+        serverPayloads.set(this, payload);
     }
 
     get payload() {
-        return opaquePayloads.get(this);
+        return serverPayloads.get(this);
     }
 
-    load() {
-        throw new BagSerializationError('This resolver is opaque; local execution is unavailable');
+    load(kwargs) {
+        const transport = ServerSideResolver.#transport;
+        if (transport === null) {
+            throw new BagSerializationError('No transport for ServerSideResolver; set one with setTransport()');
+        }
+        return transport(this.payload, kwargs);
     }
+}
+
+/**
+ * Sign the resolvers of every Bag written through the TYTX registry while fn
+ * runs. Maps to the Python context manager sign_resolvers(key, expires_in):
+ * fn is the body of the with-block and must be synchronous.
+ */
+export function signResolvers(key, fn, expiresIn = null) {
+    if (!key) throw new RangeError('signResolvers requires a non-empty key');
+    const previous = encodeSignKey;
+    encodeSignKey = [key, expiresIn];
+    try {
+        return fn();
+    } finally {
+        encodeSignKey = previous;
+    }
+}
+
+/** The [key, expiresIn] of the active signResolvers() call, or null. */
+export function activeSignKey() {
+    return encodeSignKey;
+}
+
+// Maps to the Python ContextVar _decode_sign_key: set only during Bag.fromTytx().
+let decodeSignKey = null;
+
+/** Run fn with the key that Bag.fromTytx() gives to nested TYTX Bag payloads. */
+export function withDecodeSignKey(key, fn) {
+    const previous = decodeSignKey;
+    decodeSignKey = key;
+    try {
+        return fn();
+    } finally {
+        decodeSignKey = previous;
+    }
+}
+
+/** The key of the active Bag.fromTytx() call, or null. */
+export function activeDecodeSignKey() {
+    return decodeSignKey;
 }
 
 /**
@@ -44,7 +141,7 @@ export class OpaqueResolver extends BagResolver {
  * returns an inert instance of cls. Names are wire identifiers, not imports.
  */
 export function registerResolver(cls, { module, name, encode, decode }) {
-    if (!(cls.prototype instanceof BagResolver) || cls === OpaqueResolver
+    if (!(cls.prototype instanceof BagResolver) || cls === ServerSideResolver
         || typeof module !== 'string' || !module || typeof name !== 'string' || !name
         || typeof encode !== 'function' || typeof decode !== 'function') {
         throw new TypeError('registerResolver requires a BagResolver subclass, module, name and adapters');
@@ -83,8 +180,12 @@ function validateJson(value, parents = new Set()) {
     parents.delete(value);
 }
 
-export function encodeResolver(resolver) {
-    if (opaquePayloads.has(resolver)) return opaquePayloads.get(resolver);
+/**
+ * Encode a resolver as a ::RSLV: marked string. With a key, the description
+ * is compressed with zlib and signed. A ServerSideResolver keeps its payload.
+ */
+export function encodeResolver(resolver, key = null, expiresIn = null) {
+    if (serverPayloads.has(resolver)) return serverPayloads.get(resolver);
     const entry = classes.get(resolver.constructor);
     if (!entry) throw new BagSerializationError(`Unregistered resolver: ${resolver.constructor.name}`);
     const parameters = entry.encode(resolver);
@@ -94,22 +195,38 @@ export function encodeResolver(resolver) {
     };
     validateDescription(data);
     validateJson(data);
-    return MARKER + JSON.stringify(data);
+    let payload = JSON.stringify(data);
+    if (key) payload = sign(zlibSync(encoder.encode(payload)), key, expiresIn);
+    return RESOLVER_MARKER + payload;
 }
 
-export function decodeResolver(value) {
-    if (typeof value !== 'string' || !value.startsWith(MARKER)) return null;
-    const payload = value.slice(MARKER.length);
-    // Preserve the exact signed token. Never trust its contents in the browser.
-    if (/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*\.[A-Za-z0-9_-]+$/.test(payload)) {
-        return new OpaqueResolver(value);
+/**
+ * Rebuild a resolver from a marked string, inert. Anything unmarked returns
+ * null. With a key, a valid signature is required (SignatureError otherwise),
+ * the payload is decompressed and its class must be registered. Without a
+ * key, a signed token or an unregistered class becomes a ServerSideResolver.
+ */
+export function decodeResolver(value, key = null) {
+    if (typeof value !== 'string' || !value.startsWith(RESOLVER_MARKER)) return null;
+    let payload = value.slice(RESOLVER_MARKER.length);
+    if (key) {
+        payload = decoder.decode(unzlibSync(verifyBytes(payload, key)));
+    } else if (SIGNED_TOKEN.test(payload)) {
+        // Preserve the exact signed token. Never trust its contents in the browser.
+        return new ServerSideResolver(value);
     }
     let data;
     try { data = JSON.parse(payload); }
     catch { throw new BagSerializationError('Invalid resolver JSON or signed token'); }
     validateDescription(data);
     const entry = registrations.get(JSON.stringify([data.resolver_module, data.resolver_class]));
-    if (!entry) return new OpaqueResolver(value);
+    if (!entry) {
+        if (key) {
+            throw new BagSerializationError(
+                `Unregistered resolver: ${data.resolver_module}.${data.resolver_class}`);
+        }
+        return new ServerSideResolver(value);
+    }
     const resolver = entry.decode({ args: data.args ?? [], kwargs: data.kwargs });
     if (!(resolver instanceof entry.cls)) {
         throw new BagSerializationError('Resolver decoder returned an incompatible instance');
@@ -117,12 +234,12 @@ export function decodeResolver(value) {
     return resolver;
 }
 
-export function encodeAttrs(attr) {
-    return Object.fromEntries(Object.entries(attr || {}).map(([key, value]) =>
-        [key, value instanceof BagResolver ? encodeResolver(value) : value]));
+export function encodeAttrs(attr, key = null, expiresIn = null) {
+    return Object.fromEntries(Object.entries(attr || {}).map(([name, value]) =>
+        [name, value instanceof BagResolver ? encodeResolver(value, key, expiresIn) : value]));
 }
 
-export function decodeAttrs(attr) {
-    return Object.fromEntries(Object.entries(attr || {}).map(([key, value]) =>
-        [key, decodeResolver(value) ?? value]));
+export function decodeAttrs(attr, key = null) {
+    return Object.fromEntries(Object.entries(attr || {}).map(([name, value]) =>
+        [name, decodeResolver(value, key) ?? value]));
 }

@@ -1,5 +1,17 @@
 # Breaking changes
 
+## Unreleased
+
+### `OpaqueResolver` is renamed `ServerSideResolver` (gramlot#243)
+
+`OpaqueResolver` is removed, with no alias. Use `ServerSideResolver`.
+
+- `load()` no longer throws an "opaque" error. It sends the payload through the
+  function given to `ServerSideResolver.setTransport(fn)`. Without a transport
+  it throws `BagSerializationError`.
+- The cache policy of the resolver comes from its description (`cache_time`,
+  `read_only`). Before, it was always no cache.
+
 ## 0.12.0
 
 ### Resolver inputs are the declared parameters (#74)

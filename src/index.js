@@ -7,4 +7,7 @@ export { BagNodeContainer } from './bag-node-container.js';
 export { BagResolver, BagCbResolver, RETRY_POLICIES } from './resolver.js';
 export { UrlResolver, UuidResolver, StorageResolver } from './resolvers/index.js';
 
-export { BagSerializationError, OpaqueResolver, registerResolver } from './resolver-wire.js';
+export {
+    BagSerializationError, ServerSideResolver, registerResolver,
+    RESOLVER_MARKER, encodeResolver, decodeResolver, signResolvers,
+} from './resolver-wire.js';
