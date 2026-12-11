@@ -1,6 +1,6 @@
 # Breaking changes
 
-## Unreleased
+## 0.13.0 — 2026-12-11
 
 ### `OpaqueResolver` is renamed `ServerSideResolver` (gramlot#243)
 
