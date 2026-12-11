@@ -6,7 +6,10 @@ import { toTytx as tytxEncode, fromTytx as tytxDecode, registerType, getRegister
 import { encode as msgpackEncode, ExtData } from '@msgpack/msgpack';
 import { DOMParser as XmlDOMParser } from '@xmldom/xmldom';
 import { BagCbResolver, BagResolver } from './resolver.js';
-import { BagSerializationError, encodeResolver, decodeResolver, encodeAttrs, decodeAttrs } from './resolver-wire.js';
+import {
+    BagSerializationError, encodeResolver, decodeResolver, encodeAttrs, decodeAttrs,
+    activeSignKey, withDecodeSignKey, activeDecodeSignKey,
+} from './resolver-wire.js';
 import { CLS_ATTRIBUTE, getClsMarker, getInheritedClass, getSubtypeClass } from './subtype-wire.js';
 
 // Resolver caches are not structural branches on the wire: the descriptor
@@ -1813,7 +1816,7 @@ export class Bag {
      * @param {Object|null} [pathRegistry=null] - If provided, enable compact mode.
      * @yields {Array} Tuples of [parent, label, tag, value, attr].
      */
-    *_nodeFlattener(pathRegistry = null) {
+    *_nodeFlattener(pathRegistry = null, signKey = null, expiresIn = null) {
         const compact = pathRegistry !== null;
         const pathToCode = compact ? Object.create(null) : null;
         let codeCounter = 0;
@@ -1832,7 +1835,7 @@ export class Bag {
             let value;
             let branchCls = null;
             if (node.resolver) {
-                value = encodeResolver(node.resolver);
+                value = encodeResolver(node.resolver, signKey, expiresIn);
             } else if (nodeValue instanceof Bag) {
                 const cls = nodeValue.constructor;
                 const suffix = cls.tytxSuffix;
@@ -1849,7 +1852,7 @@ export class Bag {
                 throw new BagSerializationError(
                     `node '${path}': the attribute '${CLS_ATTRIBUTE}' is reserved for the Bag class name`);
             }
-            const attr = encodeAttrs(wireValue(node.attr));
+            const attr = encodeAttrs(wireValue(node.attr), signKey, expiresIn);
             if (branchCls !== null) attr[CLS_ATTRIBUTE] = branchCls;
             const tag = node.nodeTag;
 
@@ -1877,10 +1880,13 @@ export class Bag {
      *
      * @param {string} [transport='json'] - Output format: 'json' or 'msgpack'.
      * @param {boolean} [compact=false] - If true, use numeric path codes.
+     * @param {string|null} [signKey=null] - Secret key. When given, resolver
+     *     payloads are compressed and signed.
+     * @param {number|null} [expiresIn=null] - Lifetime in seconds for the signatures.
      * @returns {string|Uint8Array} Serialized data.
      */
-    toTytx(transport = 'json', compact = false) {
-        const payload = this._toTytxPayload(compact);
+    toTytx(transport = 'json', compact = false, signKey = null, expiresIn = null) {
+        const payload = this._toTytxPayload(compact, signKey, expiresIn);
         const suffix = this.constructor.tytxSuffix;
         if (transport === 'json') return `${payload}::${suffix}`;
         if (transport === 'msgpack') {
@@ -1889,15 +1895,20 @@ export class Bag {
         throw new TypeError(`Unsupported transport: ${transport}`);
     }
 
-    _toTytxPayload(compact = false) {
+    /**
+     * Registry hook: Bag rows without the outer type marker. Without an
+     * explicit signKey, the key of an active signResolvers() call signs.
+     */
+    _toTytxPayload(compact = false, signKey = null, expiresIn = null) {
+        if (signKey === null && activeSignKey() !== null) [signKey, expiresIn] = activeSignKey();
         let data;
 
         if (compact) {
             const paths = {};
-            const rows = [...this._nodeFlattener(paths)];
+            const rows = [...this._nodeFlattener(paths, signKey, expiresIn)];
             data = { rows, paths };
         } else {
-            const rows = [...this._nodeFlattener(null)];
+            const rows = [...this._nodeFlattener(null, signKey, expiresIn)];
             data = { rows };
         }
         const rootClass = this.constructor;
@@ -1915,11 +1926,14 @@ export class Bag {
      *
      * @param {string|Uint8Array} data - Serialized data from toTytx().
      * @param {string} [transport='json'] - Input format: 'json' or 'msgpack'.
+     * @param {Object} [options] - recursive, and signKey: when given, every
+     *     resolver payload must carry a valid signature.
      * @returns {Bag} Reconstructed Bag.
      */
     static fromTytx(data, transport = 'json', options = {}) {
         if (isDictionary(transport)) { options = transport; transport = 'json'; }
         ingestionOptions(options);
+        const signKey = options.signKey ?? null;
         if (typeof data !== 'string' && !(data instanceof Uint8Array)) {
             throw new TypeError('fromTytx requires serialized text or bytes');
         }
@@ -1927,7 +1941,8 @@ export class Bag {
             throw new TypeError(`Unsupported transport: ${transport}`);
         }
         if (transport === 'json' && data instanceof Uint8Array) data = new TextDecoder().decode(data);
-        const decoded = tytxDecode(data, transport === 'json' ? null : transport);
+        const decoded = withDecodeSignKey(signKey,
+            () => tytxDecode(data, transport === 'json' ? null : transport));
         if (decoded instanceof Bag) return decoded;
         if (!isDictionary(decoded) && !Array.isArray(decoded)) {
             throw new TypeError('fromTytx requires a dictionary, array or typed Bag root');
@@ -1974,8 +1989,8 @@ export class Bag {
             const parentBag = pathToBag.get(parentKey);
             const fullPath = JSON.stringify([...parentPath, label]);
             let value = rawValue;
-            const resolver = decodeResolver(value);
-            const attr = decodeAttrs(rawAttr);
+            const resolver = decodeResolver(value, activeDecodeSignKey());
+            const attr = decodeAttrs(rawAttr, activeDecodeSignKey());
             const branchCls = Object.hasOwn(attr, CLS_ATTRIBUTE) ? attr[CLS_ATTRIBUTE] : null;
             delete attr[CLS_ATTRIBUTE];
             if (value instanceof Bag) {

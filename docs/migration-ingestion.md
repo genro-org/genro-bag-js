@@ -93,8 +93,8 @@ A serialized Bag is explicitly identified by its type marker (`::X` for Bag).
 It is reconstructed with its labels, attributes, tags and resolvers; `recursive`
 does not reinterpret its stored list/dictionary values. The Python reader
 continues to verify resolver signatures when `sign_key` is supplied, including
-registered Bag payloads decoded through TYTX. Signed resolver tokens remain
-opaque in JS and can return unchanged to Python.
+registered Bag payloads decoded through TYTX. Without a key, signed resolver
+tokens become `ServerSideResolver` instances in JS and return unchanged to Python.
 
 `from_json` / `fromJson` is deprecated and now delegates to the new reader.
 Python emits `DeprecationWarning`; JS warns once per module instance. The alias

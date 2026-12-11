@@ -162,8 +162,8 @@ export class Bag implements Iterable<BagNode> {
     forEach(callback: ForEachCallback, options?: ForEachOptions): any;
     traverse(): Generator<BagNode>;
 
-    toTytx(transport?: 'json' | 'msgpack', compact?: boolean): string | Uint8Array;
-    static fromTytx(data: string | Uint8Array, transport?: 'json' | 'msgpack' | { recursive?: boolean }, options?: { recursive?: boolean }): Bag;
+    toTytx(transport?: 'json' | 'msgpack', compact?: boolean, signKey?: string | null, expiresIn?: number | null): string | Uint8Array;
+    static fromTytx(data: string | Uint8Array, transport?: 'json' | 'msgpack' | { recursive?: boolean; signKey?: string | null }, options?: { recursive?: boolean; signKey?: string | null }): Bag;
     toXml(options?: ToXmlOptions): string;
     static fromXml(source: string, options?: FromXmlOptions): Bag;
     static fromUrl(url: string, options?: FromUrlOptions): Promise<Bag>;
@@ -289,12 +289,26 @@ export class UuidResolver extends BagResolver {
     load(): string;
 }
 
-/** A server resolver description that can travel on the wire but cannot execute locally. */
-export class OpaqueResolver extends BagResolver {
-    constructor(payload: any);
-    readonly payload: any;
-    load(): never;
+/** Runs a server resolver: receives the exact ::RSLV: payload and the read-time kwargs. */
+export type ServerSideTransport = (payload: string, kwargs: Record<string, any>) => any;
+
+/** A server resolver: its description travels unchanged and runs on the server through the transport. */
+export class ServerSideResolver extends BagResolver {
+    /** Set the function that runs server resolvers, or null to remove it. */
+    static setTransport(transport: ServerSideTransport | null): void;
+    constructor(payload: string);
+    readonly payload: string;
+    load(kwargs?: Record<string, any>): any;
 }
+
+/** The marker that starts an encoded resolver: '::RSLV:'. */
+export const RESOLVER_MARKER: string;
+/** Encode a resolver as a ::RSLV: string; with a key the description is compressed and signed. */
+export function encodeResolver(resolver: BagResolver, key?: string | null, expiresIn?: number | null): string;
+/** Rebuild a resolver from a ::RSLV: string, inert; with a key the signature is verified. */
+export function decodeResolver(value: unknown, key?: string | null): BagResolver | null;
+/** Sign the resolvers of every Bag written through the TYTX registry while fn runs. */
+export function signResolvers<T>(key: string, fn: () => T, expiresIn?: number | null): T;
 
 /** Wire adapters of a resolver class registered for a Python module/class pair. */
 export interface ResolverRegistration {

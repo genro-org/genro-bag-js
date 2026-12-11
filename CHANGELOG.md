@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.13.0 — 2026-12-11
+
+- Breaking: `OpaqueResolver` is renamed `ServerSideResolver`, with no alias.
+  `load()` sends the payload through the function given to
+  `ServerSideResolver.setTransport(fn)`. See BREAKING_CHANGES.md.
+- `encodeResolver(resolver, key, expiresIn)` compresses the description with
+  zlib and signs it. `decodeResolver(value, key)` verifies and inflates it.
+  The token format is the same as in genro-bag 0.31.0 (Python).
+- `signResolvers(key, fn, expiresIn)` signs every resolver that `toTytx`
+  encodes inside `fn`.
+- New exports: `RESOLVER_MARKER`, `ServerSideResolver`, `signResolvers`.
+- Requires `@genrojs/toolbox` 0.21.0. New dependency: `fflate`.
+
 ## 0.12.0 — 2026-11-01
 
 - Resolver inputs are the declared parameters: undeclared node attributes no
