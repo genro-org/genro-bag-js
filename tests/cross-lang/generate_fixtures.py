@@ -121,18 +121,6 @@ def generate_fixtures():
         mp_path.write_bytes(mp_data)
         print(f"Generated: {mp_path}")
 
-        # Also save compact versions
-        json_compact_path = FIXTURES_DIR / f"{name}_compact.bag.json"
-        json_compact_data = bag.to_tytx(transport="json", compact=True)
-        if json_compact_data.endswith("::JS"):
-            json_compact_data = json_compact_data[:-4]
-        json_compact_path.write_text(json_compact_data)
-        print(f"Generated: {json_compact_path}")
-
-        mp_compact_path = FIXTURES_DIR / f"{name}_compact.bag.mp"
-        mp_compact_data = bag.to_tytx(transport="msgpack", compact=True)
-        mp_compact_path.write_bytes(mp_compact_data)
-        print(f"Generated: {mp_compact_path}")
 
     print(f"\nAll fixtures generated in {FIXTURES_DIR}")
 

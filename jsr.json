@@ -12,11 +12,12 @@
       "LICENSE",
       "NOTICE",
       "docs/migration-ingestion.md",
-      "docs/python-alignment.md"
+      "docs/python-alignment.md",
+      "docs/tytxl.md"
     ]
   },
   "imports": {
-    "@genrojs/tytx": "jsr:@genro/tytx@^0.16.2"
+    "@genrojs/tytx": "jsr:@genro/tytx@^0.16.5"
   },
   "nodeModulesDir": "auto",
   "lock": false,

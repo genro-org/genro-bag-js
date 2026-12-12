@@ -101,7 +101,7 @@ test('signResolvers signs a Bag nested in a plain TYTX value', () => {
 test('toTytx and fromTytx sign and verify with a key', () => {
     const bag = new Bag();
     bag.setItem('n', new NumberResolver({ number: 7 }));
-    const wire = bag.toTytx('json', false, 'secret');
+    const wire = bag.toTytx('json', 'secret');
     assert.equal(Bag.fromTytx(wire, { signKey: 'secret' }).getItem('n'), 7);
     assert.throws(() => Bag.fromTytx(wire, { signKey: 'another' }), SignatureError);
     assert.throws(() => Bag.fromTytx(bag.toTytx(), { signKey: 'secret' }), SignatureError);

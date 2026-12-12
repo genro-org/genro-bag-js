@@ -2,7 +2,11 @@
 
 import { BagNodeContainer } from './bag-node-container.js';
 import { BagNode } from './bag-node.js';
-import { toTytx as tytxEncode, fromTytx as tytxDecode, registerType, getRegisteredType, getSubtypeDict, setSubtypeDict } from '@genrojs/tytx';
+import {
+    toTytx as tytxEncode, fromTytx as tytxDecode, toTytxIter, fromTytxIter,
+    registerType, getRegisteredType, getSubtypeDict, setSubtypeDict,
+} from '@genrojs/tytx';
+import { SignatureError } from '@genrojs/toolbox';
 import { encode as msgpackEncode, ExtData } from '@msgpack/msgpack';
 import { DOMParser as XmlDOMParser } from '@xmldom/xmldom';
 import { BagCbResolver, BagResolver } from './resolver.js';
@@ -10,7 +14,10 @@ import {
     BagSerializationError, encodeResolver, decodeResolver, encodeAttrs, decodeAttrs,
     activeSignKey, withDecodeSignKey, activeDecodeSignKey,
 } from './resolver-wire.js';
-import { CLS_ATTRIBUTE, getClsMarker, getInheritedClass, getSubtypeClass } from './subtype-wire.js';
+import { CLS_ATTRIBUTE, getClsMarker, getInheritedClass, getSubtypeClass, getSubtypeName } from './subtype-wire.js';
+import {
+    END_OF_INPUT, META_KEY, TOTALROWS_KEY, encodeTytxlLine, numberedRecords, numberedRecordsAsync,
+} from './tytxl-wire.js';
 
 // Resolver caches are not structural branches on the wire: the descriptor
 // owns that node, and serializing cached descendants would orphan them.
@@ -1811,15 +1818,18 @@ export class Bag {
     // -------------------------------------------------------------------------
 
     /**
-     * Flatten nodes into (parent, label, tag, value, attr) tuples for TyTx.
+     * Expand each node into [parent, label, tag, value, attr] tuples.
      *
-     * @param {Object|null} [pathRegistry=null] - If provided, enable compact mode.
-     * @yields {Array} Tuples of [parent, label, tag, value, attr].
+     * Value encoding: "::<suffix>" for a Bag branch, "::NN" for null, the
+     * "::RSLV:<payload>" string for a node's own resolver, else the quoted
+     * value. attr is quoted, its resolvers encoded.
+     *
+     * @param {string|null} [signKey=null] - Secret key for signing resolver payloads.
+     * @param {number|null} [expiresIn=null] - Lifetime in seconds for the signatures.
+     * @yields {Array} Tuples of [parent, label, tag, value, attr]; parent is
+     *     the label-segment list, [] at the root.
      */
-    *_nodeFlattener(pathRegistry = null, signKey = null, expiresIn = null) {
-        const compact = pathRegistry !== null;
-        const pathToCode = compact ? Object.create(null) : null;
-        let codeCounter = 0;
+    *_nodeFlattener(signKey = null, expiresIn = null) {
         // Class of each branch by path: a node's parent class decides whether
         // its branch needs __cls (parentBag is null when the backref is off).
         const pathToClass = new Map([['[]', this.constructor]]);
@@ -1854,21 +1864,8 @@ export class Bag {
             }
             const attr = encodeAttrs(wireValue(node.attr), signKey, expiresIn);
             if (branchCls !== null) attr[CLS_ATTRIBUTE] = branchCls;
-            const tag = node.nodeTag;
 
-            if (compact) {
-                const parentRef = parentPath.length ? pathToCode[parentKey] : null;
-                yield [parentRef, node.label, tag, value, attr];
-
-                if (nodeValue instanceof Bag) {
-                    pathToCode[pathKey] = codeCounter;
-                    pathRegistry[codeCounter] = path;
-                    codeCounter++;
-                }
-            } else {
-                // Use empty string for root level (matches Python behavior)
-                yield [parentPath, node.label, tag, value, attr];
-            }
+            yield [parentPath, node.label, node.nodeTag, value, attr];
         }
     }
 
@@ -1879,14 +1876,13 @@ export class Bag {
      * then encodes using TyTx which preserves types (Decimal, Date, etc.).
      *
      * @param {string} [transport='json'] - Output format: 'json' or 'msgpack'.
-     * @param {boolean} [compact=false] - If true, use numeric path codes.
      * @param {string|null} [signKey=null] - Secret key. When given, resolver
      *     payloads are compressed and signed.
      * @param {number|null} [expiresIn=null] - Lifetime in seconds for the signatures.
      * @returns {string|Uint8Array} Serialized data.
      */
-    toTytx(transport = 'json', compact = false, signKey = null, expiresIn = null) {
-        const payload = this._toTytxPayload(compact, signKey, expiresIn);
+    toTytx(transport = 'json', signKey = null, expiresIn = null) {
+        const payload = this._toTytxPayload(signKey, expiresIn);
         const suffix = this.constructor.tytxSuffix;
         if (transport === 'json') return `${payload}::${suffix}`;
         if (transport === 'msgpack') {
@@ -1899,26 +1895,65 @@ export class Bag {
      * Registry hook: Bag rows without the outer type marker. Without an
      * explicit signKey, the key of an active signResolvers() call signs.
      */
-    _toTytxPayload(compact = false, signKey = null, expiresIn = null) {
+    _toTytxPayload(signKey = null, expiresIn = null) {
         if (signKey === null && activeSignKey() !== null) [signKey, expiresIn] = activeSignKey();
-        let data;
-
-        if (compact) {
-            const paths = {};
-            const rows = [...this._nodeFlattener(paths, signKey, expiresIn)];
-            data = { rows, paths };
-        } else {
-            const rows = [...this._nodeFlattener(null, signKey, expiresIn)];
-            data = { rows };
-        }
+        const data = { rows: [...this._tytxRows(signKey, expiresIn)] };
         const rootClass = this.constructor;
         const rootCls = getClsMarker(rootClass, getInheritedClass(null, rootClass.tytxSuffix));
         if (rootCls !== null) data[CLS_ATTRIBUTE] = rootCls;
-
-        data.rows = data.rows.map(([parent, label, tag, value, attr]) =>
-            [wireValue(parent), wireValue(label), wireValue(tag), value, attr]);
-        if (data.paths) data.paths = wireValue(data.paths);
         return tytxEncode(data);
+    }
+
+    /**
+     * Yield the rows of toTytx and toTytxl, one at a time.
+     *
+     * The flattener quotes value and attr. Here wireValue quotes the parent
+     * path, the label and the tag. The caller does the one TYTX encoding of
+     * the row.
+     */
+    *_tytxRows(signKey = null, expiresIn = null) {
+        for (const [parent, label, tag, value, attr] of this._nodeFlattener(signKey, expiresIn)) {
+            yield [wireValue(parent), wireValue(label), wireValue(tag), value, attr];
+        }
+    }
+
+    /**
+     * Serialize the Bag as one .tytxl block, one line at a time.
+     *
+     * The block is a header {"__cls":...}, one row per node (the rows of
+     * toTytx), and a closing {"__totalrows":N}. Each line is canonical JSON
+     * and ends with LF. See docs/tytxl.md.
+     *
+     * @param {Object} [options]
+     * @param {Object|null} [options.meta=null] - Metadata for the header,
+     *     written as __meta only when given. Values are TYTX-typed.
+     * @param {string|null} [options.signKey=null] - Secret key. When given,
+     *     resolver payloads are signed.
+     * @param {number|null} [options.expiresIn=null] - Lifetime in seconds for
+     *     the signatures.
+     * @yields {string} The lines of the block.
+     * @throws {BagSerializationError} If the root class has a TYTX suffix
+     *     other than "X", or is not in the subtype dictionary of "X". Also for
+     *     the resolver cases of toTytx.
+     */
+    *toTytxl({ meta = null, signKey = null, expiresIn = null } = {}) {
+        const rootClass = this.constructor;
+        if (rootClass.tytxSuffix !== 'X') {
+            throw new BagSerializationError(
+                `${rootClass.name} has TYTX suffix '${rootClass.tytxSuffix}': `
+                + "only a root of suffix 'X' can be written as a .tytxl block");
+        }
+        const header = { [CLS_ATTRIBUTE]: getSubtypeName(rootClass) };
+        if (meta !== null) header[META_KEY] = meta;
+        for (const record of toTytxIter([header])) {
+            yield encodeTytxlLine(record);
+        }
+        let totalrows = 0;
+        for (const row of toTytxIter(this._tytxRows(signKey, expiresIn))) {
+            yield encodeTytxlLine(row);
+            totalrows += 1;
+        }
+        yield encodeTytxlLine({ [TOTALROWS_KEY]: totalrows });
     }
 
     /**
@@ -1960,55 +1995,74 @@ export class Bag {
         if (!parsed || !Array.isArray(parsed.rows)) {
             throw new BagSerializationError('Invalid TYTX Bag: expected rows');
         }
-        const paths = parsed.paths;
-        const compact = paths != null;
         const rootClass = Object.hasOwn(parsed, CLS_ATTRIBUTE)
             ? getSubtypeClass(suffix, parsed[CLS_ATTRIBUTE])
             : getInheritedClass(null, suffix);
-        const bag = new rootClass();
-        const pathToBag = new Map([['[]', bag]]);
+        const loader = new TytxRowLoader(new rootClass(), activeDecodeSignKey());
 
         for (const row of parsed.rows) {
             if (!Array.isArray(row) || row.length !== 5) {
                 throw new BagSerializationError('Invalid TYTX Bag row');
             }
-            const [parentRef, label, tag, rawValue, rawAttr] = row;
+            const [parentRef, label, tag, value, attr] = row;
             let parentPath = parentRef ?? '';
-            if (compact) {
-                if (parentRef !== null && !Object.hasOwn(paths, parentRef)) {
-                    throw new BagSerializationError(`Unknown TYTX parent reference: ${parentRef}`);
-                }
-                parentPath = parentRef === null ? '' : paths[parentRef];
-            }
             if (typeof parentPath === 'string') parentPath = parentPath ? parentPath.split('.') : [];
             if (!Array.isArray(parentPath)) throw new BagSerializationError('Invalid TYTX parent path');
-            const parentKey = JSON.stringify(parentPath);
-            if (!pathToBag.has(parentKey)) {
-                throw new BagSerializationError(`Missing or undecodable TYTX parent branch: ${parentPath}`);
-            }
-            const parentBag = pathToBag.get(parentKey);
-            const fullPath = JSON.stringify([...parentPath, label]);
-            let value = rawValue;
-            const resolver = decodeResolver(value, activeDecodeSignKey());
-            const attr = decodeAttrs(rawAttr, activeDecodeSignKey());
-            const branchCls = Object.hasOwn(attr, CLS_ATTRIBUTE) ? attr[CLS_ATTRIBUTE] : null;
-            delete attr[CLS_ATTRIBUTE];
-            if (value instanceof Bag) {
-                // The class is the __cls name, or the one inherited from the parent.
-                const branchSuffix = value.constructor.tytxSuffix;
-                const cls = branchCls !== null
-                    ? getSubtypeClass(branchSuffix, branchCls)
-                    : getInheritedClass(parentBag.constructor, branchSuffix);
-                value = new cls();
-                pathToBag.set(fullPath, value);
-            } else if (branchCls !== null) {
-                throw new BagSerializationError(
-                    `node '${fullPath}': the attribute '${CLS_ATTRIBUTE}' is reserved for the Bag class name of a branch`);
-            }
-            const node = parentBag._appendLiteral(label, resolver ? null : value, attr, resolver);
-            node.nodeTag = tag ?? null;
+            loader.addRow(parentPath, label, tag, value, attr);
         }
-        return bag;
+        return loader.bag;
+    }
+
+    /**
+     * Read ONE .tytxl block and return [meta, bag].
+     *
+     * The class of the bag is the __cls of the header, looked up in the
+     * subtype dictionary of "X". meta is null when the header has no __meta.
+     * The reader consumes the lines up to and including __totalrows and reads
+     * nothing more. See docs/tytxl.md.
+     *
+     * @param {Iterable<string>|AsyncIterable<string>} lines - Text lines, sync
+     *     or async (see linesFromStream). Split a text on LF only.
+     * @param {Object} [options]
+     * @param {string|null} [options.signKey=null] - Secret key. When given,
+     *     every resolver payload must carry a valid signature.
+     * @param {number} [options.startLine=1] - Number of the first line of
+     *     lines in the document, for error messages. A caller that read the
+     *     first lines of the document itself gives the number of the next line.
+     * @returns {Array|Promise<Array>} [meta, bag] for sync input; a Promise of
+     *     it for async input.
+     * @throws {BagSerializationError} Invalid block, with its line number.
+     * @throws {SignatureError} Signature missing, forged or expired, when
+     *     signKey was given, with its line number.
+     */
+    static fromTytxl(lines, { signKey = null, startLine = 1 } = {}) {
+        if (Symbol.asyncIterator in lines) {
+            return readTytxlBlockAsync(numberedRecordsAsync(lines, startLine), signKey);
+        }
+        return readTytxlBlock(numberedRecords(lines, startLine), signKey);
+    }
+
+    /**
+     * Read .tytxl blocks one after the other, yielding [meta, bag].
+     *
+     * @param {Iterable<string>|AsyncIterable<string>} lines - As fromTytxl.
+     * @param {Object} [options]
+     * @param {number|null} [options.count=null] - Number of blocks to read.
+     *     The reader stops after the last one and the caller reads what
+     *     follows. null reads blocks until the end of the input.
+     * @param {string|null} [options.signKey=null] - Secret key, given to every block.
+     * @param {number} [options.startLine=1] - As fromTytxl.
+     * @returns {Generator<Array>|AsyncGenerator<Array>} An iterator of
+     *     [meta, bag] for sync input; an async iterator for async input.
+     * @throws {BagSerializationError} Invalid block, missing block, or a line
+     *     that is not a header where a block must start.
+     * @throws {SignatureError} As fromTytxl.
+     */
+    static readTytxlBlocks(lines, { count = null, signKey = null, startLine = 1 } = {}) {
+        if (Symbol.asyncIterator in lines) {
+            return readTytxlBlocksAsync(numberedRecordsAsync(lines, startLine), count, signKey);
+        }
+        return readTytxlBlocks(numberedRecords(lines, startLine), count, signKey);
     }
 
     // -------------------------------------------------------------------------
@@ -2505,6 +2559,229 @@ export class Bag {
         }
 
         return lines.join('\n');
+    }
+}
+
+// =============================================================================
+// Internal TYTX row loading, shared by fromTytx and the .tytxl readers
+// =============================================================================
+
+/**
+ * Build a Bag from TYTX rows, parent before child.
+ * Translation of genro_bag.bag._parse._TytxRowLoader.
+ *
+ * bag: the root Bag. signKey: secret key for resolver signatures, or null.
+ * pathToBag: the branches read so far, by JSON text of the label list.
+ */
+class TytxRowLoader {
+    constructor(bag, signKey) {
+        this.bag = bag;
+        this.signKey = signKey;
+        this.pathToBag = new Map([['[]', bag]]);
+    }
+
+    /** Append the node of one decoded row to its parent branch. */
+    addRow(parentPath, label, tag, value, attr) {
+        const parentKey = JSON.stringify(parentPath);
+        if (!this.pathToBag.has(parentKey)) {
+            throw new BagSerializationError(`Missing or undecodable TYTX parent branch: ${parentPath}`);
+        }
+        const signKey = this.signKey;
+        const parentBag = this.pathToBag.get(parentKey);
+        const fullPath = JSON.stringify([...parentPath, label]);
+        attr = decodeAttrs(attr, signKey);
+
+        const branchCls = Object.hasOwn(attr, CLS_ATTRIBUTE) ? attr[CLS_ATTRIBUTE] : null;
+        delete attr[CLS_ATTRIBUTE];
+        let node;
+        if (value instanceof Bag) {
+            // Rows carry empty branches; descendants are populated by later rows.
+            const branchSuffix = value.constructor.tytxSuffix;
+            const childClass = branchCls !== null
+                ? getSubtypeClass(branchSuffix, branchCls)
+                : getInheritedClass(parentBag.constructor, branchSuffix);
+            const childBag = new childClass();
+            node = parentBag._appendLiteral(label, childBag, attr);
+            this.pathToBag.set(fullPath, childBag);
+        } else if (branchCls !== null) {
+            throw new BagSerializationError(
+                `node '${fullPath}': the attribute '${CLS_ATTRIBUTE}' is reserved for the Bag class name of a branch`);
+        } else {
+            const resolver = decodeResolver(value, signKey);
+            node = resolver
+                ? parentBag._appendLiteral(label, null, attr, resolver)
+                : parentBag._appendLiteral(label, value, attr);
+        }
+        node.nodeTag = tag ?? null;
+    }
+}
+
+// =============================================================================
+// Internal .tytxl block reading
+// =============================================================================
+
+/**
+ * Read one .tytxl block from numbered records, one record at a time.
+ * Translation of genro_bag.bag._parse._TytxlBlockReader.
+ *
+ * read() takes each record and returns true after __totalrows. Every error
+ * names the line of the record that caused it.
+ *
+ * signKey: secret key for resolver signatures, or null. meta: the __meta of
+ * the header, or null. loader: the row loader, null until the header is read.
+ * rowcount: rows read so far.
+ */
+class TytxlBlockReader {
+    constructor(signKey) {
+        this.signKey = signKey;
+        this.meta = null;
+        this.loader = null;
+        this.rowcount = 0;
+    }
+
+    /** Read one record. Return true when the block is complete. */
+    read(lineNumber, record) {
+        if (record === END_OF_INPUT) {
+            const expected = this.loader === null ? 'a block header' : `"${TOTALROWS_KEY}"`;
+            throw new BagSerializationError(
+                `line ${lineNumber}: truncated input: end of input before ${expected}`);
+        }
+        if (this.loader === null) {
+            this.readHeader(lineNumber, record);
+            return false;
+        }
+        if (isDictionary(record)) {
+            if (Object.hasOwn(record, CLS_ATTRIBUTE)) {
+                throw new BagSerializationError(`line ${lineNumber}: header inside a block`);
+            }
+            if (Object.hasOwn(record, TOTALROWS_KEY)) {
+                this.readTotalrows(lineNumber, record[TOTALROWS_KEY]);
+                return true;
+            }
+        }
+        if (!Array.isArray(record) || record.length !== 5) {
+            throw new BagSerializationError(`line ${lineNumber}: row is not an array of 5 items`);
+        }
+        this.readRow(lineNumber, record);
+        return false;
+    }
+
+    /** Read the header: create the root Bag and keep the metadata. */
+    readHeader(lineNumber, record) {
+        if (!isDictionary(record) || !Object.hasOwn(record, CLS_ATTRIBUTE)) {
+            throw new BagSerializationError(
+                `line ${lineNumber}: missing block header: expected an object with "${CLS_ATTRIBUTE}"`);
+        }
+        const rootName = record[CLS_ATTRIBUTE];
+        const subtypes = getSubtypeDict('X');
+        if (typeof rootName !== 'string' || !Object.hasOwn(subtypes, rootName)) {
+            throw new BagSerializationError(
+                `line ${lineNumber}: unknown Bag class ${encodeTytxlLine(rootName).trim()}`);
+        }
+        this.meta = this.decodeRecord(lineNumber, record)[META_KEY] ?? null;
+        this.loader = new TytxRowLoader(new subtypes[rootName](), this.signKey);
+    }
+
+    /** Decode one row and append its node. */
+    readRow(lineNumber, record) {
+        const [parentPath, label, tag, value, attr] = this.decodeRecord(lineNumber, record);
+        if (!Array.isArray(parentPath) || !this.loader.pathToBag.has(JSON.stringify(parentPath))) {
+            throw new BagSerializationError(
+                `line ${lineNumber}: unknown parent ${encodeTytxlLine(record[0]).trim()}`);
+        }
+        try {
+            this.loader.addRow(parentPath, label, tag, value, attr);
+        } catch (err) {
+            if (err instanceof BagSerializationError) {
+                throw new BagSerializationError(`line ${lineNumber}: ${err.message}`);
+            }
+            if (err instanceof SignatureError) throw new err.constructor(`line ${lineNumber}: ${err.message}`);
+            throw err;
+        }
+        this.rowcount += 1;
+    }
+
+    /** Check the closing line against the rows read. */
+    readTotalrows(lineNumber, totalrows) {
+        if (totalrows !== this.rowcount) {
+            throw new BagSerializationError(
+                `line ${lineNumber}: "${TOTALROWS_KEY}" is `
+                + `${encodeTytxlLine(totalrows).trim()}, rows read: ${this.rowcount}`);
+        }
+    }
+
+    /** Hydrate the TYTX-typed values of one record. */
+    decodeRecord(lineNumber, record) {
+        try {
+            return withDecodeSignKey(this.signKey, () => fromTytxIter([record]).next().value);
+        } catch (err) {
+            if (err instanceof BagSerializationError) {
+                throw new BagSerializationError(`line ${lineNumber}: ${err.message}`);
+            }
+            if (err instanceof SignatureError) throw new err.constructor(`line ${lineNumber}: ${err.message}`);
+            throw err;
+        }
+    }
+
+    /** Return [meta, bag] of the complete block. */
+    result() {
+        return [this.meta, this.loader.bag];
+    }
+}
+
+/** Read one block from numbered records. */
+function readTytxlBlock(records, signKey) {
+    const reader = new TytxlBlockReader(signKey);
+    // Python: for line_number, record in records. A for-of loop would close
+    // records at the break and, through it, the lines of the caller.
+    for (let item = records.next(); !item.done; item = records.next()) {
+        const [lineNumber, record] = item.value;
+        if (reader.read(lineNumber, record)) break;
+    }
+    return reader.result();
+}
+
+/** Async form of readTytxlBlock. */
+async function readTytxlBlockAsync(records, signKey) {
+    const reader = new TytxlBlockReader(signKey);
+    for (let item = await records.next(); !item.done; item = await records.next()) {
+        const [lineNumber, record] = item.value;
+        if (reader.read(lineNumber, record)) break;
+    }
+    return reader.result();
+}
+
+/** Read count blocks, or blocks until the end of the input when count is null. */
+function* readTytxlBlocks(records, count, signKey) {
+    let blocks = 0;
+    while (count === null || blocks < count) {
+        const [lineNumber, record] = records.next().value;
+        if (record === END_OF_INPUT && count === null) return;
+        const reader = new TytxlBlockReader(signKey);
+        reader.read(lineNumber, record);
+        for (let item = records.next(); !item.done; item = records.next()) {
+            const [lineNumber, record] = item.value;
+            if (reader.read(lineNumber, record)) break;
+        }
+        blocks += 1;
+        yield reader.result();
+    }
+}
+
+/** Async form of readTytxlBlocks. */
+async function* readTytxlBlocksAsync(records, count, signKey) {
+    let blocks = 0;
+    while (count === null || blocks < count) {
+        const [lineNumber, record] = (await records.next()).value;
+        if (record === END_OF_INPUT && count === null) return;
+        const reader = new TytxlBlockReader(signKey);
+        reader.read(lineNumber, record);
+        for (let item = await records.next(); !item.done; item = await records.next()) {
+            const [lineNumber, record] = item.value;
+            if (reader.read(lineNumber, record)) break;
+        }
+        blocks += 1;
+        yield reader.result();
     }
 }
 

@@ -11,3 +11,4 @@ export {
     BagSerializationError, ServerSideResolver, registerResolver,
     RESOLVER_MARKER, encodeResolver, decodeResolver, signResolvers,
 } from './resolver-wire.js';
+export { linesFromStream } from './tytxl-wire.js';

@@ -53,12 +53,12 @@ test('cycles rejected atomically; repeated references converted independently', 
     const child = {x:1}; const repeated = new Bag({a:child, b:child});
     assert.notEqual(repeated.getItem('a'), repeated.getItem('b'));
 });
-for (const transport of ['json', 'msgpack']) for (const compact of [false,true]) {
-    test(`literal labels roundtrip ${transport} compact=${compact}`, () => {
+for (const transport of ['json', 'msgpack']) {
+    test(`literal labels roundtrip ${transport}`, () => {
         const data = Object.assign(Object.create(null), {'a.b': {c:1}, a: {'b.c':2}, '?attr':3, '#0':4, '':5, constructor:7, 'literal::X': {'leaf::N':9}});
         data.__proto__ = 6;
         const original = new Bag(data);
-        const result = Bag.fromTytx(original.toTytx(transport,compact), transport);
+        const result = Bag.fromTytx(original.toTytx(transport), transport);
         assert.deepEqual(result.keys(), Object.keys(data));
         assert.equal(result._nodes._dict['a.b']._value.getItem('c'),1);
         assert.equal(result.getItem('a')._nodes._dict['b.c']._value,2);

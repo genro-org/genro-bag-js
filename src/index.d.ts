@@ -162,8 +162,16 @@ export class Bag implements Iterable<BagNode> {
     forEach(callback: ForEachCallback, options?: ForEachOptions): any;
     traverse(): Generator<BagNode>;
 
-    toTytx(transport?: 'json' | 'msgpack', compact?: boolean, signKey?: string | null, expiresIn?: number | null): string | Uint8Array;
+    toTytx(transport?: 'json' | 'msgpack', signKey?: string | null, expiresIn?: number | null): string | Uint8Array;
     static fromTytx(data: string | Uint8Array, transport?: 'json' | 'msgpack' | { recursive?: boolean; signKey?: string | null }, options?: { recursive?: boolean; signKey?: string | null }): Bag;
+    /** Write the Bag as one .tytxl block: lines of canonical JSON, each ending with LF. */
+    toTytxl(options?: { meta?: Record<string, any> | null; signKey?: string | null; expiresIn?: number | null }): Generator<string>;
+    /** Read ONE .tytxl block as [meta, bag]; meta is null when absent. Async input gives a Promise. */
+    static fromTytxl(lines: Iterable<string>, options?: { signKey?: string | null; startLine?: number }): [Record<string, any> | null, Bag];
+    static fromTytxl(lines: AsyncIterable<string>, options?: { signKey?: string | null; startLine?: number }): Promise<[Record<string, any> | null, Bag]>;
+    /** Read count .tytxl blocks, or blocks until the end of the input when count is null. */
+    static readTytxlBlocks(lines: Iterable<string>, options?: { count?: number | null; signKey?: string | null; startLine?: number }): Generator<[Record<string, any> | null, Bag]>;
+    static readTytxlBlocks(lines: AsyncIterable<string>, options?: { count?: number | null; signKey?: string | null; startLine?: number }): AsyncGenerator<[Record<string, any> | null, Bag]>;
     toXml(options?: ToXmlOptions): string;
     static fromXml(source: string, options?: FromXmlOptions): Bag;
     static fromUrl(url: string, options?: FromUrlOptions): Promise<Bag>;
@@ -309,6 +317,8 @@ export function encodeResolver(resolver: BagResolver, key?: string | null, expir
 export function decodeResolver(value: unknown, key?: string | null): BagResolver | null;
 /** Sign the resolvers of every Bag written through the TYTX registry while fn runs. */
 export function signResolvers<T>(key: string, fn: () => T, expiresIn?: number | null): T;
+/** Split a stream of UTF-8 bytes into text lines for the .tytxl readers; each line keeps its LF. */
+export function linesFromStream(readableStream: ReadableStream<Uint8Array>): AsyncGenerator<string>;
 
 /** Wire adapters of a resolver class registered for a Python module/class pair. */
 export interface ResolverRegistration {

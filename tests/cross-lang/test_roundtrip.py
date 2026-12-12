@@ -153,16 +153,3 @@ class TestRoundTrip:
         bag_b = Bag.from_tytx(tytx_back, transport="json")
 
         assert bags_equal(bag_a, bag_b)
-
-    def test_compact_mode(self):
-        """Test round-trip with compact TyTx format."""
-        bag_a = Bag()
-        bag_a["a.b.c"] = "deep"
-        bag_a["a.b.d"] = 123
-        bag_a["a.e"] = "shallow"
-
-        tytx_out = bag_a.to_tytx(transport="json", compact=True)
-        tytx_back = run_js_roundtrip(tytx_out)
-        bag_b = Bag.from_tytx(tytx_back, transport="json")
-
-        assert bags_equal(bag_a, bag_b)

@@ -21,17 +21,17 @@ class FixedResolver(BagSyncResolver):
 
 BRIDGE = Path(__file__).with_name('alignment_roundtrip.mjs')
 
-def roundtrip(bag, format, scenario, compact=False, signed=False):
+def roundtrip(bag, format, scenario, signed=False):
     options = {'sign_key': 'audit-secret'} if signed else {}
     if format == 'xml':
         wire = f'<GenRoBag>{bag.to_xml(**options)}</GenRoBag>'
     elif format == 'json':
         wire = bag.to_json(**options)
     else:
-        wire = bag.to_tytx('msgpack' if format == 'msgpack' else 'json', compact=compact, **options)
+        wire = bag.to_tytx('msgpack' if format == 'msgpack' else 'json', **options)
     data = base64.b64encode(wire).decode() if isinstance(wire, bytes) else wire
     result = subprocess.run(['node', str(BRIDGE)], input=json.dumps({
-        'data': data, 'format': format, 'scenario': scenario, 'compact': compact, 'signed': signed,
+        'data': data, 'format': format, 'scenario': scenario, 'signed': signed,
     }), text=True, capture_output=True, check=True)
     data = json.loads(result.stdout)['data']
     if format == 'msgpack':
@@ -43,13 +43,12 @@ def roundtrip(bag, format, scenario, compact=False, signed=False):
     return type(bag).from_tytx(data, **options)
 
 @pytest.mark.parametrize('format', ['tytx', 'msgpack'])
-@pytest.mark.parametrize('compact', [False, True])
-def test_mixed_tree(format, compact):
+def test_mixed_tree(format):
     b = SourceBag()
     b.set_item('source', SourceBag(), node_tag='div')
     b['source.data'] = Bag({'value': 42})
     b['source.empty'] = SourceBag()
-    result = roundtrip(b, format, 'tree', compact)
+    result = roundtrip(b, format, 'tree')
     assert type(result) is SourceBag
     assert type(result['source']) is SourceBag
     assert type(result['source.data']) is Bag
