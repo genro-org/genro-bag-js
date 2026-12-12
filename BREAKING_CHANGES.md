@@ -1,5 +1,20 @@
 # Breaking changes
 
+## Unreleased
+
+### `toTytx` has no compact mode (gramlot#290)
+
+`toTytx(transport, compact, signKey, expiresIn)` is now
+`toTytx(transport, signKey, expiresIn)`. The compact payload (numeric parent
+codes and `paths`) is not written and not read.
+
+- Remove the `compact` argument. A call such as `toTytx('json', false, key)`
+  becomes `toTytx('json', key)`.
+- `_nodeFlattener(signKey, expiresIn)` has no path registry argument.
+- To make the text smaller, use compression (gzip).
+- New: `toTytxl`, `fromTytxl`, `readTytxlBlocks`, `linesFromStream`
+  (see `docs/tytxl.md`). `@genrojs/tytx` 0.16.5 or later is necessary.
+
 ## 0.13.0 — 2026-12-11
 
 ### `OpaqueResolver` is renamed `ServerSideResolver` (gramlot#243)

@@ -124,8 +124,33 @@ class DOMCompiler extends BagCompilerBase {
 }
 ```
 
+## TYTX Lines (`.tytxl`)
+
+`toTytxl` writes a Bag as JSON Lines: a header, one row for each node and a
+closing line. The readers process one line at a time, from an array, an
+iterator or an async iterator. The format is the same in genro-bag (Python).
+
+```javascript
+import { Bag, linesFromStream } from '@genrojs/bag';
+
+const bag = new Bag({ name: 'Alice', config: { port: 8080 } });
+const lines = [...bag.toTytxl({ meta: { role: 'data' } })];
+// {"__cls":"Bag","__meta":{"role":"data"}}
+// [[],"name",null,"Alice",{}]
+// [[],"config",null,"::X",{}]
+// [["config"],"port",null,8080,{}]
+// {"__totalrows":3}
+
+const [meta, copy] = Bag.fromTytxl(lines);
+const blocks = Bag.readTytxlBlocks(linesFromStream(response.body), { count: 2 });
+```
+
+`toTytx` has no compact mode. The specification, the API and the error
+messages are in [docs/tytxl.md](docs/tytxl.md).
+
 ## Documentation
 
+- [TYTX Lines (`.tytxl`)](docs/tytxl.md)
 - [Python alignment and TYTX compatibility](docs/python-alignment.md)
 
 - [Architecture Analysis](docs/analysis/analisi_bag_js_builder_js.md) - Detailed analysis of existing JS implementation
