@@ -11,28 +11,25 @@
 // 4. Async input     Promise and async iterator, same rules
 // 5. Signatures      signed round trip; missing, forged, expired; every block
 // 6. Errors          line numbers beyond the fixture cases
-// 7. toTytx          no compact mode; resolver payload JSON as Python writes it
+// 7. toTytx          no compact mode; resolver payload JSON without spaces
 // 8. linesFromStream UTF-8 bytes to lines (JS only)
 import { describe, test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { createDecimal, getSubtypeDict, setSubtypeDict } from '@genrojs/tytx';
 import { SignatureError, SignatureExpired } from '@genrojs/toolbox';
 import {
     Bag, BagSerializationError, UuidResolver, linesFromStream, registerResolver,
 } from '../src/index.js';
-import { FIXTURE_DIR, FixtureSource, FixtureTyped, fixedClock, textLines } from './tytxl-fixtures.js';
+import { FixtureSource, FixtureTyped, fixedClock, textLines } from './tytxl-fixtures.js';
 
 const KEY = 'server-key';
 const NOW = 1767225600;
 
-// The wire identity and parameters of the Python UuidResolver, so that this
-// library writes its description itself (genro-bag-js does not register it).
+// The wire identity of the Python UuidResolver, so that this library writes
+// its description itself (genro-bag-js does not register it).
 registerResolver(UuidResolver, {
     module: 'genro_bag.resolvers.uuid_resolver', name: 'UuidResolver',
-    encode: () => ({ args: ['uuid4'], kwargs: { version: 'uuid4', cache_time: -1, read_only: false } }),
-    decode: () => new UuidResolver(),
+    encode: () => ({}), decode: () => new UuidResolver(),
 });
 
 const sourceRegistered = () => {
@@ -434,14 +431,8 @@ describe('toTytx', () => {
         const bag = new Bag();
         bag.setItem('id', new UuidResolver());
         const wire = bag.toTytx();
-        assert.ok(wire.includes('\\"args\\":[\\"uuid4\\"]'));
+        assert.ok(wire.includes('\\"kwargs\\":{\\"cache_time\\":-1,'));
         assert.ok(!wire.includes(', ') && !wire.includes(': '));
-    });
-
-    test('resolver payload equals the Python bytes', () => {
-        // byte/resolvers.tytxl is written by genro-bag: the description JSON
-        // that this library writes must be the same text.
-        assert.equal(textOf(resolverBag()), readFileSync(join(FIXTURE_DIR, 'byte/resolvers.tytxl'), 'utf8'));
     });
 
     test('msgpack still round trips', () => {

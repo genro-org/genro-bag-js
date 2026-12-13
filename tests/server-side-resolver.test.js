@@ -82,7 +82,8 @@ test('a signed JS token is the compressed description, as in Python', () => {
     const token = encodeResolver(new NumberResolver({ number: 7 }), 'secret');
     const raw = inflateSync(verifyBytes(token.slice(RESOLVER_MARKER.length), 'secret'));
     assert.deepEqual(JSON.parse(raw.toString('utf8')), {
-        resolver_module: 'tests.fixtures', resolver_class: 'NumberResolver', args: [], kwargs: { number: 7 },
+        resolver_module: 'tests.fixtures', resolver_class: 'NumberResolver', args: [],
+        kwargs: { cache_time: 0, read_only: false, retry_policy: null, as_bag: null, number: 7 },
     });
     assert.equal(decodeResolver(token, 'secret').load(), 7);
 });

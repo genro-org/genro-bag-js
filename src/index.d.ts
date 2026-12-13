@@ -245,6 +245,8 @@ export class BagResolver {
     static registerBagClass(BagClass: typeof Bag): void;
 
     constructor(kwargs?: BagResolverOptions);
+    /** Wire parameters as Python BagResolver.serialize: every parameter, defaults included, snake_case names. */
+    serialize(): { args: any[]; kwargs: Record<string, any> };
     cacheTime: number;
     readonly readOnly: boolean;
     readonly expired: boolean;

@@ -17,19 +17,17 @@ import { BagResolver } from '../resolver.js';
  * const uuid = resolver.resolve();  // e.g. '550e8400-e29b-41d4-a716-446655440000'
  */
 export class UuidResolver extends BagResolver {
+    // Same keys and order as Python UuidResolver.class_kwargs: the wire
+    // payload (BagResolver.serialize) lists them in this order.
     static classKwargs = {
         cacheTime: -1,
         readOnly: false,
-        asBag: false,
-        retryPolicy: null,
         version: 'uuid4'
     };
 
     static classArgs = ['version'];
 
-    static internalParams = new Set([
-        'cacheTime', 'readOnly', 'asBag', 'retryPolicy', 'version'
-    ]);
+    static internalParams = new Set(['cacheTime', 'readOnly', 'asBag', 'retryPolicy']);
 
     load() {
         return globalThis.crypto.randomUUID();

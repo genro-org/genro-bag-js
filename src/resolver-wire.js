@@ -137,8 +137,10 @@ export function activeDecodeSignKey() {
 
 /**
  * Register a JS counterpart for a Python module/class pair.
- * encode(resolver) returns {args: [], kwargs: {}}; decode({args, kwargs})
- * returns an inert instance of cls. Names are wire identifiers, not imports.
+ * encode(resolver) returns {args, kwargs}: args replaces the empty args of
+ * resolver.serialize(), kwargs values replace or add to its kwargs.
+ * decode({args, kwargs}) returns an inert instance of cls. Names are wire
+ * identifiers, not imports.
  */
 export function registerResolver(cls, { module, name, encode, decode }) {
     if (!(cls.prototype instanceof BagResolver) || cls === ServerSideResolver
@@ -181,17 +183,23 @@ function validateJson(value, parents = new Set()) {
 }
 
 /**
- * Encode a resolver as a ::RSLV: marked string. With a key, the description
- * is compressed with zlib and signed. A ServerSideResolver keeps its payload.
+ * Encode a resolver as a ::RSLV: marked string. The description is the one
+ * of Python BagResolver.serialize: kwargs holds every parameter, defaults
+ * included, with the Python names. With a key, the description is
+ * compressed with zlib and signed. A ServerSideResolver keeps its payload.
  */
 export function encodeResolver(resolver, key = null, expiresIn = null) {
     if (serverPayloads.has(resolver)) return serverPayloads.get(resolver);
     const entry = classes.get(resolver.constructor);
     if (!entry) throw new BagSerializationError(`Unregistered resolver: ${resolver.constructor.name}`);
+    // Every parameter of the resolver (BagResolver.serialize), then what the
+    // adapter translates: an adapter key replaces the value at its place.
+    const serialized = resolver.serialize();
     const parameters = entry.encode(resolver);
     const data = {
         resolver_module: entry.module, resolver_class: entry.name,
-        args: parameters.args ?? [], kwargs: parameters.kwargs ?? {},
+        args: parameters.args ?? serialized.args,
+        kwargs: { ...serialized.kwargs, ...(parameters.kwargs ?? {}) },
     };
     validateDescription(data);
     validateJson(data);

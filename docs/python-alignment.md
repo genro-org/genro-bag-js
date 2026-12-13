@@ -63,6 +63,15 @@ Register JS counterparts explicitly, with adapters for argument naming and
 runtime differences. The module and name identify a wire type; they never
 cause dynamic imports or code evaluation.
 
+The description has the form of Python `BagResolver.serialize`. `kwargs`
+holds every parameter of the resolver, defaults included: the class defaults
+(`classKwargs`) in their order, then the extra constructor kwargs. The names
+are the Python names: `cacheTime` is written as `cache_time`, `readOnly` as
+`read_only`. To get the same bytes as Python, declare `classKwargs` with the
+same keys in the same order as the Python `class_kwargs`. A value that the
+`encode` adapter returns replaces the parameter at its place.
+`tests/fixtures/resolver-payloads.json` holds payloads written by genro-bag.
+
 ```js
 import { BagResolver, registerResolver } from '@genrojs/bag';
 
