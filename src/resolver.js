@@ -139,8 +139,8 @@ export class BagResolver {
     static classKwargs = {
         cacheTime: 0,
         readOnly: false,
-        asBag: null,
-        retryPolicy: null
+        retryPolicy: null,
+        asBag: null
     };
 
     /**
@@ -328,6 +328,33 @@ export class BagResolver {
      */
     _computeEffectiveFingerprint(effectiveKw) {
         return JSON.stringify(Object.entries(effectiveKw).sort());
+    }
+
+    /**
+     * Serialize the parameters of the resolver for the wire.
+     * Translation of Python BagResolver.serialize without resolver_module and
+     * resolver_class, which come from registerResolver.
+     *
+     * kwargs holds every parameter, defaults included, in the order of the
+     * Python dict(self._kw): the class defaults (classKwargs), then the extra
+     * constructor kwargs. The internal parameters (cacheTime, readOnly,
+     * retryPolicy, asBag) have their current values. Names are the Python
+     * names: camelCase is written as snake_case. args is empty: the JS
+     * constructor takes no positional arguments.
+     *
+     * @returns {{args: Array, kwargs: Object}}
+     */
+    serialize() {
+        const internal = {
+            cacheTime: this.cacheTime, readOnly: this._readOnly,
+            retryPolicy: this._retryPolicy, asBag: this._asBag,
+        };
+        const kwargs = {};
+        for (const key of Object.keys({ ...this.constructor.classKwargs, ...this._kw })) {
+            const value = Object.hasOwn(internal, key) ? internal[key] : this._kw[key];
+            kwargs[key.replace(/[A-Z]/g, char => `_${char.toLowerCase()}`)] = value;
+        }
+        return { args: [], kwargs };
     }
 
     /**

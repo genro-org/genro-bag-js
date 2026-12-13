@@ -14,7 +14,7 @@ registerResolver(FixedResolver, {
 const chunks = [];
 for await (const chunk of process.stdin) chunks.push(chunk);
 const request = JSON.parse(Buffer.concat(chunks).toString());
-const { format, compact, signed, scenario } = request;
+const { format, signed, scenario } = request;
 const input = format === 'msgpack' ? Buffer.from(request.data, 'base64') : request.data;
 const cls = scenario === 'tree' ? SourceBag : Bag;
 const bag = format === 'xml' ? Bag.fromXml(input)
@@ -37,5 +37,5 @@ if (scenario === 'tree') {
     assert.equal(bag.getItem('event').value.getItem('x'), 42);
 }
 const result = format === 'xml' ? `<GenRoBag>${bag.toXml()}</GenRoBag>`
-    : format === 'json' ? bag.toJson() : bag.toTytx(format === 'msgpack' ? 'msgpack' : 'json', compact);
+    : format === 'json' ? bag.toJson() : bag.toTytx(format === 'msgpack' ? 'msgpack' : 'json');
 process.stdout.write(JSON.stringify({ data: format === 'msgpack' ? Buffer.from(result).toString('base64') : result }));

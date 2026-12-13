@@ -17,23 +17,21 @@ function markedRows(data, transport) {
 }
 
 for (const transport of ['json', 'msgpack']) {
-    for (const compact of [false, true]) {
-        test(`mixed Bag types and tags survive ${transport}, compact=${compact}`, () => {
-            const b = new SourceBag();
-            b.setItem('source', new SourceBag());
-            b.setItem('source.data', new Bag());
-            b.setItem('source.data.value', 42);
-            b.setItem('source.empty', new SourceBag());
-            b.getNode('source').nodeTag = 'div';
-            const result = SourceBag.fromTytx(b.toTytx(transport, compact), transport);
-            assert.equal(result.constructor, SourceBag);
-            assert.equal(result.getItem('source').constructor, SourceBag);
-            assert.equal(result.getItem('source.data').constructor, Bag);
-            assert.equal(result.getItem('source.empty').constructor, SourceBag);
-            assert.equal(result.getItem('source.data.value'), 42);
-            assert.equal(result.getNode('source').nodeTag, 'div');
-        });
-    }
+    test(`mixed Bag types and tags survive ${transport}`, () => {
+        const b = new SourceBag();
+        b.setItem('source', new SourceBag());
+        b.setItem('source.data', new Bag());
+        b.setItem('source.data.value', 42);
+        b.setItem('source.empty', new SourceBag());
+        b.getNode('source').nodeTag = 'div';
+        const result = SourceBag.fromTytx(b.toTytx(transport), transport);
+        assert.equal(result.constructor, SourceBag);
+        assert.equal(result.getItem('source').constructor, SourceBag);
+        assert.equal(result.getItem('source.data').constructor, Bag);
+        assert.equal(result.getItem('source.empty').constructor, SourceBag);
+        assert.equal(result.getItem('source.data.value'), 42);
+        assert.equal(result.getNode('source').nodeTag, 'div');
+    });
     test(`Bag instances inside ordinary containers survive ${transport}`, () => {
         const original = { mixed: [new Bag({ x: 1 }), new SourceBag({ y: 2 })] };
         const result = fromTytx(toTytx(original, transport), transport);
@@ -42,9 +40,8 @@ for (const transport of ['json', 'msgpack']) {
         assert.equal(result.mixed[1].getItem('y'), 2);
     });
     test(`missing parent references fail in ${transport}`, () => {
-        for (const [paths, parent] of [[undefined, 'missing'], [{ '0': 'branch' }, 99], [{}, 0], [undefined, 0]]) {
+        for (const parent of ['missing', ['missing'], 99, 0]) {
             const data = { rows: [[parent, 'child', null, 42, {}]] };
-            if (paths !== undefined) data.paths = paths;
             assert.throws(() => Bag.fromTytx(markedRows(data, transport), transport), BagSerializationError);
         }
         const data = { rows: [['', 'unknown', null, '::UNKNOWNBRANCH', {}], ['unknown', 'child', null, 42, {}]] };
@@ -181,12 +178,10 @@ test('resolver cached branches never produce orphan rows', () => {
     const b = new Bag(); b.setItem('tree', new CachedTree());
     assert.equal(b.getItem('tree').getItem('child'), 42);
     for (const transport of ['json', 'msgpack']) {
-        for (const compact of [false, true]) {
-            const result = Bag.fromTytx(b.toTytx(transport, compact), transport);
-            assert.deepEqual(result.keys(), ['tree']);
-            assert.ok(result.getNode('tree').resolver instanceof CachedTree);
-            assert.equal(result.getItem('tree').getItem('child'), 42);
-        }
+        const result = Bag.fromTytx(b.toTytx(transport), transport);
+        assert.deepEqual(result.keys(), ['tree']);
+        assert.ok(result.getNode('tree').resolver instanceof CachedTree);
+        assert.equal(result.getItem('tree').getItem('child'), 42);
     }
 });
 

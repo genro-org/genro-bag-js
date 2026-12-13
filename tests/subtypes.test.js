@@ -14,8 +14,8 @@ class Source extends Bag { get nodeClass() { return SourceNode; } }
 class Page extends Source {}
 class Unregistered extends Bag {}
 
-const roundtrip = (bag, transport = 'json', compact = false, cls = Bag) =>
-    cls.fromTytx(bag.toTytx(transport, compact), transport);
+const roundtrip = (bag, transport = 'json', cls = Bag) =>
+    cls.fromTytx(bag.toTytx(transport), transport);
 
 let before;
 const useSubtypes = () => {
@@ -49,7 +49,7 @@ describe('root', () => {
     });
     for (const caller of [Bag, Source, Page]) {
         test(`payload decides the root class (caller ${caller.name})`, () => {
-            assert.equal(roundtrip(new Source({ a: 1 }), 'json', false, caller).constructor, Source);
+            assert.equal(roundtrip(new Source({ a: 1 }), 'json', caller).constructor, Source);
         });
     }
     for (const caller of [Source, Page]) {
@@ -70,26 +70,24 @@ describe('root', () => {
 describe('branches', () => {
     useSubtypes();
     for (const transport of ['json', 'msgpack']) {
-        for (const compact of [false, true]) {
-            test(`mixed tree (${transport}, compact=${compact})`, () => {
-                const tree = new Source();
-                tree.setItem('body', new Source(), { k: 1 });
-                tree.setItem('body.data', new Bag());
-                tree.setItem('body.data.value', 42);
-                tree.setItem('body.data.page', new Page());
-                tree.setItem('body.data.page.inner', new Page());
-                const result = roundtrip(tree, transport, compact);
-                assert.equal(result.constructor, Source);
-                assert.equal(result.getItem('body').constructor, Source);
-                assert.equal(result.getItem('body.data').constructor, Bag);
-                assert.equal(result.getItem('body.data.page').constructor, Page);
-                assert.equal(result.getItem('body.data.page.inner').constructor, Page);
-                assert.equal(result.getItem('body.data.value'), 42);
-                assert.deepEqual(result.getNode('body').attr, { k: 1 });
-                assert.ok(!('__cls' in result.getNode('body.data').attr));
-                assert.equal(result.getItem('body').getNode('data').constructor, SourceNode);
-            });
-        }
+        test(`mixed tree (${transport})`, () => {
+            const tree = new Source();
+            tree.setItem('body', new Source(), { k: 1 });
+            tree.setItem('body.data', new Bag());
+            tree.setItem('body.data.value', 42);
+            tree.setItem('body.data.page', new Page());
+            tree.setItem('body.data.page.inner', new Page());
+            const result = roundtrip(tree, transport);
+            assert.equal(result.constructor, Source);
+            assert.equal(result.getItem('body').constructor, Source);
+            assert.equal(result.getItem('body.data').constructor, Bag);
+            assert.equal(result.getItem('body.data.page').constructor, Page);
+            assert.equal(result.getItem('body.data.page.inner').constructor, Page);
+            assert.equal(result.getItem('body.data.value'), 42);
+            assert.deepEqual(result.getNode('body').attr, { k: 1 });
+            assert.ok(!('__cls' in result.getNode('body.data').attr));
+            assert.equal(result.getItem('body').getNode('data').constructor, SourceNode);
+        });
     }
     test('tree without backref', () => {
         const tree = new Source({ data: new Bag({ page: new Page() }) });

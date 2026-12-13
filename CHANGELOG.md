@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.14.0 — 2026-12-13
+
+- Breaking: `toTytx` has no compact mode. `toTytx(transport, compact,
+  signKey, expiresIn)` is now `toTytx(transport, signKey, expiresIn)`. See
+  BREAKING_CHANGES.md.
+- Breaking: `encodeResolver` writes every parameter of the resolver in
+  `kwargs`, defaults included, with the Python names. The payload has the same
+  bytes as genro-bag 0.32.0.
+- The `.tytxl` format: a Bag as JSON lines (`docs/tytxl.md`). New exports:
+  `toTytxl`, `fromTytxl`, `readTytxlBlocks`, `linesFromStream`.
+- Requires `@genrojs/tytx` 0.16.5.
+
 ## 0.13.0 — 2026-12-11
 
 - Breaking: `OpaqueResolver` is renamed `ServerSideResolver`, with no alias.

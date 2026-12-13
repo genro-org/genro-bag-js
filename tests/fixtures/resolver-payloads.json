@@ -1,0 +1,37 @@
+{
+  "cases": [
+    {
+      "name": "uuid-defaults",
+      "resolver_class": "UuidResolver",
+      "kwargs": {},
+      "payload": "::RSLV:{\"resolver_module\":\"genro_bag.resolvers.uuid_resolver\",\"resolver_class\":\"UuidResolver\",\"args\":[],\"kwargs\":{\"cache_time\":-1,\"read_only\":false,\"version\":\"uuid4\"}}"
+    },
+    {
+      "name": "check-defaults",
+      "resolver_class": "CheckResolver",
+      "kwargs": {
+        "depth": 1
+      },
+      "payload": "::RSLV:{\"resolver_module\":\"resolver_payloads\",\"resolver_class\":\"CheckResolver\",\"args\":[],\"kwargs\":{\"depth\":1,\"cache_time\":0,\"read_only\":true}}"
+    },
+    {
+      "name": "check-overrides",
+      "resolver_class": "CheckResolver",
+      "kwargs": {
+        "depth": 3,
+        "cache_time": 60,
+        "read_only": false
+      },
+      "payload": "::RSLV:{\"resolver_module\":\"resolver_payloads\",\"resolver_class\":\"CheckResolver\",\"args\":[],\"kwargs\":{\"depth\":3,\"cache_time\":60,\"read_only\":false}}"
+    },
+    {
+      "name": "check-extra-kwarg",
+      "resolver_class": "CheckResolver",
+      "kwargs": {
+        "depth": 2,
+        "label": "città"
+      },
+      "payload": "::RSLV:{\"resolver_module\":\"resolver_payloads\",\"resolver_class\":\"CheckResolver\",\"args\":[],\"kwargs\":{\"depth\":2,\"cache_time\":0,\"read_only\":true,\"label\":\"città\"}}"
+    }
+  ]
+}

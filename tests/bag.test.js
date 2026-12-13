@@ -1003,22 +1003,6 @@ describe('Bag', () => {
             assert.deepStrictEqual(rows[0][4], { color: 'red', size: 10 });
         });
 
-        it('should work in compact mode with path registry', () => {
-            const bag = new Bag();
-            bag.setItem('a.b', 1);
-            bag.setItem('a.c', 2);
-
-            const paths = {};
-            const rows = [...bag._nodeFlattener(paths)];
-
-            // 'a' is a Bag, should be registered
-            assert.deepStrictEqual(paths[0], ['a']);
-            // First row: 'a' has null parent (root)
-            assert.strictEqual(rows[0][0], null);
-            // Second and third rows have numeric parent ref
-            assert.strictEqual(rows[1][0], 0);
-            assert.strictEqual(rows[2][0], 0);
-        });
     });
 
     describe('equalTo', () => {

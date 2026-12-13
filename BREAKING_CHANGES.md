@@ -1,5 +1,32 @@
 # Breaking changes
 
+## 0.14.0 — 2026-12-13
+
+### `toTytx` has no compact mode (gramlot#290)
+
+`toTytx(transport, compact, signKey, expiresIn)` is now
+`toTytx(transport, signKey, expiresIn)`. The compact payload (numeric parent
+codes and `paths`) is not written and not read.
+
+- Remove the `compact` argument. A call such as `toTytx('json', false, key)`
+  becomes `toTytx('json', key)`.
+- `_nodeFlattener(signKey, expiresIn)` has no path registry argument.
+- To make the text smaller, use compression (gzip).
+- New: `toTytxl`, `fromTytxl`, `readTytxlBlocks`, `linesFromStream`
+  (see `docs/tytxl.md`). `@genrojs/tytx` 0.16.5 or later is necessary.
+
+### Resolver payloads hold every parameter (gramlot#290)
+
+`encodeResolver` writes the description of Python `BagResolver.serialize`:
+`kwargs` holds every parameter of the resolver, defaults included, with the
+Python names (`cache_time`, `read_only`, `retry_policy`, `as_bag`). Before,
+`kwargs` held only what the `encode` adapter returned.
+
+- A value that the adapter returns replaces the parameter at its place.
+- `BagResolver.classKwargs` lists `retryPolicy` before `asBag`, as Python.
+- `UuidResolver.classKwargs` is `{cacheTime, readOnly, version}`, as Python.
+  `version` reaches `load()`.
+
 ## 0.13.0 — 2026-12-11
 
 ### `OpaqueResolver` is renamed `ServerSideResolver` (gramlot#243)
