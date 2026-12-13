@@ -1,6 +1,6 @@
 # Breaking changes
 
-## Unreleased
+## 0.14.0 — 2026-12-13
 
 ### `toTytx` has no compact mode (gramlot#290)
 

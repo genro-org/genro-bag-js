@@ -1,6 +1,6 @@
 # genro-bag-js
 
-Current release: **0.13.0**. `OpaqueResolver` is renamed `ServerSideResolver` and runs on the server through a transport; signed resolver tokens are compressed. See `BREAKING_CHANGES.md`.
+Current release: **0.14.0**. The `.tytxl` format writes a Bag as JSON lines; `toTytx` has no compact mode; resolver payloads hold every parameter. See `BREAKING_CHANGES.md`.
 
 > **0.11.0 — breaking API:** read the [ingestion and scheduling migration note](docs/migration-ingestion.md) before upgrading dependent projects.
 
