@@ -1,6 +1,6 @@
 {
   "name": "@genrojs/bag",
-  "version": "0.14.0",
+  "version": "0.15.0",
   "description": "JavaScript port of genro-bag - hierarchical data container",
   "type": "module",
   "main": "./src/index.js",

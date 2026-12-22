@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.15.0 — 2026-12-22
+
+- `Bag._nodeFlattener` accepts an optional synchronous `condition` predicate
+  (#23). A rejected node and its descendants are skipped before encoding.
+  Without a predicate, traversal and the wire format stay unchanged.
+
 ## 0.14.0 — 2026-12-13
 
 - Breaking: `toTytx` has no compact mode. `toTytx(transport, compact,
