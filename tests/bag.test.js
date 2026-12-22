@@ -2,8 +2,22 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert';
-import { Bag, BagNode } from '../src/index.js';
+import { registerType } from '@genrojs/tytx';
+import { Bag, BagNode, registerResolver } from '../src/index.js';
 import { BagResolver, BagCbResolver } from '../src/resolver.js';
+
+class FlattenerConditionBag extends Bag { static tytxSuffix = 'FLATCOND'; }
+registerType(FlattenerConditionBag, 'FLATCOND', bag => bag._toTytxPayload(),
+    data => FlattenerConditionBag._fromTytxPayload(data));
+
+let flattenerConditionLoads = 0;
+class FlattenerConditionResolver extends BagResolver {
+    load() { flattenerConditionLoads++; return new Bag({ cached: 1 }); }
+}
+registerResolver(FlattenerConditionResolver, {
+    module: 'tests', name: 'FlattenerConditionResolver',
+    encode: () => ({}), decode: () => new FlattenerConditionResolver(),
+});
 
 describe('Bag', () => {
     it('items returns ordered key/value objects, including null values', () => {
@@ -1001,6 +1015,107 @@ describe('Bag', () => {
 
             assert.strictEqual(rows.length, 1);
             assert.deepStrictEqual(rows[0][4], { color: 'red', size: 10 });
+        });
+
+        describe('condition', () => {
+            function conditionTree() {
+                const bag = new FlattenerConditionBag();
+                bag.setItem('first', 1, { secret: false });
+                bag.setItem('hidden', new Bag(), { secret: true });
+                bag.setItem('hidden.leaf', 2);
+                bag.setItem('hidden.inner.deep', 3);
+                bag.setItem('open', new FlattenerConditionBag());
+                bag.setItem('open.keep', 4);
+                bag.setItem('open.drop', new Bag(), { secret: true });
+                bag.setItem('open.drop.child', 5);
+                bag.setItem('open.after', 6);
+                bag.setItem('remote', new FlattenerConditionResolver(), { secret: false });
+                bag.setItem('last', 7);
+                return bag;
+            }
+            const notSecret = node => !node.attr.secret;
+            const labels = rows => rows.map(([parent, label]) => [...parent, label].join('.'));
+
+            it('null condition leaves output unchanged, signatures and subclasses included', () => {
+                const bag = conditionTree();
+                assert.deepStrictEqual([...bag._nodeFlattener(null, null, null)], [...bag._nodeFlattener()]);
+                assert.deepStrictEqual([...bag._nodeFlattener('secret-key', null, null)],
+                    [...bag._nodeFlattener('secret-key')]);
+                assert.deepStrictEqual(labels([...bag._nodeFlattener(null, null, null)]), [
+                    'first', 'hidden', 'hidden.leaf', 'hidden.inner', 'hidden.inner.deep',
+                    'open', 'open.keep', 'open.drop', 'open.drop.child', 'open.after', 'remote', 'last',
+                ]);
+            });
+
+            it('false skips the node and its subtree at every level, keeping later siblings', () => {
+                const bag = conditionTree();
+                const rows = [...bag._nodeFlattener(null, null, notSecret)];
+                assert.deepStrictEqual(labels(rows),
+                    ['first', 'open', 'open.keep', 'open.after', 'remote', 'last']);
+                const expected = [...bag._nodeFlattener()].filter(row =>
+                    labels(rows).includes(labels([row])[0]));
+                assert.deepStrictEqual(rows, expected);
+            });
+
+            it('receives the original BagNode once per visited occurrence, before descent', () => {
+                const bag = conditionTree();
+                const seen = [];
+                const rows = [...bag._nodeFlattener(null, null, node => {
+                    assert.ok(node instanceof BagNode);
+                    seen.push(node);
+                    return notSecret(node);
+                })];
+                const expected = [
+                    bag.getNode('first'), bag.getNode('hidden'), bag.getNode('open'),
+                    bag.getNode('open.keep'), bag.getNode('open.drop'), bag.getNode('open.after'),
+                    bag.getNode('remote'), bag.getNode('last'),
+                ];
+                assert.strictEqual(seen.length, expected.length);
+                expected.forEach((node, i) => assert.strictEqual(seen[i], node));
+                assert.strictEqual(new Set(seen).size, seen.length);
+                assert.strictEqual(rows.length, 6);
+            });
+
+            it('is evaluated lazily, before the row is yielded', () => {
+                const bag = conditionTree();
+                const seen = [];
+                const iterator = bag._nodeFlattener(null, null, node => {
+                    seen.push(node.label);
+                    return true;
+                });
+                assert.deepStrictEqual(seen, []);
+                assert.strictEqual(iterator.next().value[1], 'first');
+                assert.deepStrictEqual(seen, ['first']);
+                assert.strictEqual(iterator.next().value[1], 'hidden');
+                assert.deepStrictEqual(seen, ['first', 'hidden']);
+            });
+
+            it('skips a rejected node before encoding it', () => {
+                const bag = new Bag();
+                bag.setItem('bad', new BagCbResolver(() => 1), { secret: true });
+                bag.setItem('ok', 1);
+                assert.throws(() => [...bag._nodeFlattener()]);
+                assert.deepStrictEqual(labels([...bag._nodeFlattener(null, null, notSecret)]), ['ok']);
+            });
+
+            it('does not evaluate resolvers or mutate the Bag', () => {
+                const bag = conditionTree();
+                const before = [...bag._nodeFlattener()];
+                const loads = flattenerConditionLoads;
+                [...bag._nodeFlattener(null, null, notSecret)];
+                [...bag._nodeFlattener(null, null, () => false)];
+                assert.strictEqual(flattenerConditionLoads, loads);
+                assert.deepStrictEqual([...bag._nodeFlattener()], before);
+                assert.deepStrictEqual([...bag._nodeFlattener(null, null, () => false)], []);
+            });
+
+            it('never descends into resolver caches, even when the condition accepts them', () => {
+                const bag = conditionTree();
+                assert.strictEqual(bag.getItem('remote').getItem('cached'), 1);
+                const seen = [];
+                [...bag._nodeFlattener(null, null, node => { seen.push(node.label); return true; })];
+                assert.ok(!seen.includes('cached'));
+            });
         });
 
     });
