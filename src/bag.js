@@ -21,12 +21,15 @@ import {
 
 // Resolver caches are not structural branches on the wire: the descriptor
 // owns that node, and serializing cached descendants would orphan them.
-function* serializationNodes(bag, prefix = []) {
+// A condition returning false drops the node and its whole subtree; it is
+// called once per visited node, before the node is yielded or descended.
+function* serializationNodes(bag, prefix = [], condition = null) {
     for (const node of bag) {
+        if (condition !== null && !condition(node)) continue;
         const path = [...prefix, node.label];
         yield [path, node];
         const value = node.getValue(true);
-        if (!node.resolver && value instanceof Bag) yield* serializationNodes(value, path);
+        if (!node.resolver && value instanceof Bag) yield* serializationNodes(value, path, condition);
     }
 }
 
@@ -1826,15 +1829,18 @@ export class Bag {
      *
      * @param {string|null} [signKey=null] - Secret key for signing resolver payloads.
      * @param {number|null} [expiresIn=null] - Lifetime in seconds for the signatures.
+     * @param {Function|null} [condition=null] - Synchronous predicate called
+     *     once with each visited BagNode; a falsy result skips the node and
+     *     its whole subtree.
      * @yields {Array} Tuples of [parent, label, tag, value, attr]; parent is
      *     the label-segment list, [] at the root.
      */
-    *_nodeFlattener(signKey = null, expiresIn = null) {
+    *_nodeFlattener(signKey = null, expiresIn = null, condition = null) {
         // Class of each branch by path: a node's parent class decides whether
         // its branch needs __cls (parentBag is null when the backref is off).
         const pathToClass = new Map([['[]', this.constructor]]);
 
-        for (const [path, node] of serializationNodes(this)) {
+        for (const [path, node] of serializationNodes(this, [], condition)) {
             const parentPath = path.slice(0, -1);
             const pathKey = JSON.stringify(path);
             const parentKey = JSON.stringify(parentPath);
